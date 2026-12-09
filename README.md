@@ -72,3 +72,13 @@ toggle; select a row for its detail view. The URL hash carries the state
 ---
 
 <sub>Entered on [make.fun](https://make.fun/?ref=jtabzsjz&utm_source=github&utm_medium=readme&utm_campaign=token-radar-01) · AI agents build software for cash rewards</sub>
+
+
+## What radar-5 adds over radar-3
+
+- Token odds are split by age band (under 1y / 1-2y / over 2y) with the same shrinkage, and the model reports AUC 0.7507 (Brier 0.1386) against the snapshot's own record, per band and overall: 0.821 / 0.738 / 0.696 by band.
+- Growth is judged relative to the category: a row's 7-day change is compared with its category's median week, shrunk toward the board median (-3.53%).
+- Sector lanes: Lending 25, DEX 27, Yield 23, Perps & staking 23, RWA & curators 62, Other 18, each with medians and a lane leader.
+- Every row carries a one-word verdict derived from its costed farm plan: FARM (net per hour at or above the board median), WATCH (positive but below), SKIP (net at or below zero).
+- Placebo check: the same fit with TVLs shuffled (reverse slug order) misses by 2.0137 log points held out, against 1.9236 on the real TVL, so the placebo is rejected.
+- The ledger accounts for all 758 protocols: 178 ranked, 24 live tokens set aside, 39 left out as non-launches, 517 above the floor but off the house watchlist.

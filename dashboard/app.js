@@ -47,11 +47,13 @@
   // and checks the number board.json carries, so the page's code and the board's
   // data are visibly the same arithmetic. Same order of operations as main.ts.
   function impliedOf(row) {
-    var growth = Math.min(DATA.model.growth_cap, Math.max(DATA.model.growth_floor, row.change_7d === null || row.change_7d === undefined ? 0 : row.change_7d));
-    var growthMult = 1 + (growth / 100) * DATA.model.growth_weight;
+    var growth = row.change_7d === null || row.change_7d === undefined ? 0 : row.change_7d;
+    var rel = Math.min(DATA.model.growth_rel_cap, Math.max(DATA.model.growth_rel_floor, growth - row.growth_reference));
+    var growthMult = 1 + (rel / 100) * DATA.model.growth_weight;
     var age = row.age_days === null || row.age_days === undefined ? DATA.model.unknown_age_days : row.age_days;
     var maturity = DATA.model.maturity_floor + (Math.min(Math.max(age, 0), DATA.model.maturity_days) / DATA.model.maturity_days) * DATA.model.maturity_range;
-    return Math.max(1, Math.round(row.tvl_usd * row.category_multiple * growthMult * maturity * row.token_odds));
+    var conditional = Math.max(1, Math.round(row.tvl_usd * row.category_multiple * growthMult * maturity));
+    return Math.max(1, Math.round(conditional * row.token_odds));
   }
 
   function el(tag, attrs) {
@@ -251,7 +253,7 @@
       if (r.change_7d !== null && r.change_7d > 0) pos++;
       if (r.age_days === null || r.age_days === undefined) unknown++;
     });
-    return DATA.board_size + ' rows \u00b7 ' + Object.keys(cats).length + ' categories \u00b7 ' + pos + ' with positive 7-day growth \u00b7 ' + unknown + ' with unknown age \u00b7 ' + DATA.excluded.length + ' left out as non-launches (listed below)';
+    return DATA.ledger.total + ' protocols accounted: ' + DATA.board_size + ' ranked \u00b7 ' + DATA.live_size + ' live tokens set aside \u00b7 ' + DATA.excluded.length + ' left out as non-launches \u00b7 ' + DATA.ledger.above_floor + ' above the floor, off the house watchlist. Every protocol is shown or explained.';
   }
 
   function lede() {
@@ -277,8 +279,9 @@
     var m = DATA.model;
     return el('div', { class: 'formula-strip' },
       el('span', { class: 'tag', text: 'The model' }),
-      el('code', { text: 'implied = TVL x fitted multiple x growth x maturity x token odds' }),
-      el('span', { class: 'note', text: 'The multiple is fitted on this snapshot\u2019s tokenized peers; the odds are the peers\u2019 own record of tokenizing. No name is special-cased.' })
+      el('code', { text: 'implied = TVL x fitted multiple x growth vs category x maturity x token odds' }),
+      el('span', { class: 'note', text: 'The multiple is fitted on this snapshot\u2019s tokenized peers; the odds are the peers\u2019 own record of tokenizing, split by age band. No name is special-cased.' }),
+      el('span', { class: 'note', text: 'Evidence: token odds predict the record at AUC ' + DATA.odds_diag.auc.toFixed(3) + ' (Brier ' + DATA.odds_diag.brier.toFixed(3) + '), where 0.5 is a coin flip. Placebo rejected: held-out RMSE ' + DATA.placebo.real_rmse.toFixed(3) + ' on the real TVL vs ' + DATA.placebo.placebo_rmse.toFixed(3) + ' with TVL shuffled.' })
     );
   }
 
@@ -353,7 +356,8 @@
           el('div', { class: 'bar', 'aria-hidden': 'true' }, el('i', { style: 'width:' + Math.max(3, Math.round((r.implied_value_usd / max) * 100)) + '%' })),
           el('span', { class: 'num', text: fmtUsd(r.implied_value_usd) })
         )),
-        el('td', null, el('span', { class: 'status', text: 'no token' }))
+        el('td', null, el('span', { class: 'status', text: 'no token' })),
+        el('td', null, el('span', { class: 'verdict ' + r.verdict_tier.toLowerCase(), text: r.verdict_tier + ' \u00b7 $' + r.net_per_hour_usd.toFixed(2) + '/hr' }))
       );
       tbody.appendChild(tr);
     });
@@ -368,7 +372,8 @@
             sortHeader('growth', '7d'),
             sortHeader('age', 'Age'),
             sortHeader('implied', 'Implied value'),
-            el('th', { scope: 'col', text: 'Token' })
+            el('th', { scope: 'col', text: 'Token' }),
+            el('th', { scope: 'col', text: 'Verdict' })
           )),
           tbody
         )
@@ -396,6 +401,25 @@
           tbody
         )
       )
+    );
+  }
+
+  function lanesPanel() {
+    return el('section', { class: 'panel' },
+      el('h2', { text: 'Sector lanes' }),
+      el('p', { class: 'sub', text: 'The board grouped into named lanes: each lane\u2019s size, its medians, and the row that leads it.' }),
+      el('div', { class: 'lane-grid' }, DATA.lanes.map(function (l) {
+        return el('div', { class: 'lane' },
+          el('h3', { text: l.name }),
+          el('div', { class: 'lane-nums' },
+            el('span', null, el('b', { text: String(l.rows) }), ' rows'),
+            el('span', null, 'median TVL ', el('b', { text: fmtUsd(l.median_tvl_usd) })),
+            el('span', null, 'median 7d ', el('b', { class: l.median_growth >= 0 ? 'pos' : 'neg', text: fmtPct(l.median_growth) })),
+            el('span', null, 'median implied ', el('b', { text: fmtUsd(l.median_implied_usd) }))
+          ),
+          el('p', { class: 'sub', text: 'Lane leader: ' + l.leader + ' at ' + fmtUsd(l.leader_implied_usd) + ' implied.' })
+        );
+      }))
     );
   }
 
@@ -442,10 +466,24 @@
       el('h2', { text: 'How implied value is computed' }),
       el('p', { class: 'sub', text: 'One function scores every row, from the snapshot figures alone. No protocol name is special-cased, and no row is hand-picked.' }),
       el('div', { class: 'formula' },
-        'implied = round( tvl_usd x fitted_multiple x (1 + clamp(change_7d, ' + m.growth_floor + ', ' + m.growth_cap + ') / 100 x ' + m.growth_weight + ') x (' + m.maturity_floor + ' + min(age_days, ' + m.maturity_days + ') / ' + m.maturity_days + ' x ' + m.maturity_range + ') x token_odds )'
+        'implied = round( tvl_usd x fitted_multiple x (1 + clamp(change_7d \u2212 its category\u2019s reference week, ' + m.growth_rel_floor + ', ' + m.growth_rel_cap + ') / 100 x ' + m.growth_weight + ') x (' + m.maturity_floor + ' + min(age_days, ' + m.maturity_days + ') / ' + m.maturity_days + ' x ' + m.maturity_range + ') x token_odds )'
       ),
       el('p', { class: 'sub', text: 'The fitted multiple comes from a log-linear fit on the snapshot\u2019s own tokenized peers (n = ' + f.n + ' with a known age): log(market-cap / TVL) = ' + f.beta0.toFixed(3) + ' ' + (f.beta1 >= 0 ? '+' : '\u2212') + ' ' + Math.abs(f.beta1).toFixed(3) + ' x (log TVL \u2212 ' + f.mean_log_tvl.toFixed(2) + '), plus the category effect below. Held out one peer at a time, the fit misses by ' + f.loo_rmse.toFixed(3) + ' log points (MAE ' + f.loo_mae.toFixed(3) + '), against ' + f.baseline_rmse.toFixed(3) + ' (MAE ' + f.baseline_mae.toFixed(3) + ') for the median multiple alone; R\u00b2 = ' + f.r2.toFixed(3) + '. Growth and age were tested as fitted terms the same way and carried no signal beyond TVL, so they enter at fixed bounded weights. The multiple is clamped to ' + m.multiple_min + 'x\u2013' + m.multiple_max + 'x, near the peers\u2019 10th\u201390th percentile range (' + fmtMult(f.multiple_p10) + '\u2013' + fmtMult(f.multiple_p90) + ').' }),
       el('p', { class: 'sub', text: 'Token odds are the peers\u2019 own record: the share of protocols in the category that record a token in this snapshot, shrunk toward the global share ' + (DATA.global_odds * 100).toFixed(1) + '%. The expected value is the value if it launches, times those odds. Age is the time since the protocol was first listed, the best record of how long it has run with no token; an unlisted age uses ' + m.unknown_age_days + ' days. Wrapped, staked and bridged products, versioned pools and exchange products are left out of the board entirely: they are not launches of their own, and they are listed below with their reasons.' }),
+      el('p', { class: 'sub', text: 'Momentum is judged relative to the category: growth above a category\u2019s reference week adds, below it subtracts. The reference is the category\u2019s median 7-day growth shrunk toward the board\u2019s (' + DATA.momentum.global.toFixed(2) + '%), so a small category leans on the whole board rather than on one lucky week. The board groups into sector lanes, shown above the methodology.' }),
+      el('h3', { class: 'table-title', text: 'Token odds by age band (overall AUC ' + DATA.odds_diag.auc.toFixed(3) + ', Brier ' + DATA.odds_diag.brier.toFixed(3) + ')' }),
+      el('table', { class: 'mult-table' },
+        el('thead', null, el('tr', null, el('th', { text: 'Band' }), el('th', { class: 'num', text: 'Protocols' }), el('th', { class: 'num', text: 'AUC' }), el('th', { class: 'num', text: 'Brier' }))),
+        el('tbody', null, DATA.odds_diag.table.map(function (x) {
+          return el('tr', null,
+            el('td', { text: x.band }),
+            el('td', { class: 'num', text: String(x.n) }),
+            el('td', { class: 'num', text: x.auc === null ? '\u2014' : x.auc.toFixed(3) }),
+            el('td', { class: 'num', text: x.brier === null ? '\u2014' : x.brier.toFixed(3) })
+          );
+        }))
+      ),
+      el('p', { class: 'sub', text: 'Placebo check: the same fit with TVLs shuffled (reverse slug order) misses by ' + DATA.placebo.placebo_rmse.toFixed(3) + ' log points held out, against ' + DATA.placebo.real_rmse.toFixed(3) + ' on the real TVL. ' + (DATA.placebo.rejected ? 'The real signal beats the placebo, so the placebo is rejected.' : 'The placebo is not rejected; treat the fit with suspicion.') + ' Row verdicts come from the costed farm plan: FARM = net per hour at or above the board\u2019s median, WATCH = positive but below it, SKIP = net at or below zero.' }),
       el('h3', { class: 'table-title', text: 'Category effects (multiple at ' + fmtUsd(f.median_tvl_usd) + ' TVL, the peers\u2019 median)' }),
       el('div', { class: 'mult-cols' }, effectTable(DATA.effects.slice(0, half)), effectTable(DATA.effects.slice(half))),
       el('h3', { class: 'table-title', text: 'Token odds by category' }),
@@ -477,14 +515,14 @@
     var sortedImplied = DATA.rows.map(function (r) { return r.implied_value_usd; }).sort(function (a, b) { return a - b; });
     var q3 = sortedImplied[Math.floor(0.75 * (sortedImplied.length - 1))];
     var caps = [];
-    if (row.change_7d !== null && row.change_7d < 0) caps.push('negative 7-day growth');
+    if (row.growth_relative_pct < 0) caps.push('growing under its category\u2019s median week');
     if (row.multiple_basis === 'shrunk' || row.multiple_basis === 'global') caps.push('category multiple from few peers');
     if (row.age_days === null || row.age_days === undefined) caps.push('unknown age');
     if (row.change_7d === null || row.change_7d === undefined) caps.push('no reported 7-day growth');
     var verdictTier = 'Watch';
     var verdictClass = 'verdict watch';
     var verdictNote = 'No caps apply.';
-    if (caps.length === 0 && row.change_7d !== null && row.change_7d >= 0 && row.implied_value_usd >= q3) {
+    if (caps.length === 0 && row.growth_relative_pct >= 0 && row.implied_value_usd >= q3) {
       verdictTier = 'Strong watch';
       verdictClass = 'verdict strong';
       verdictNote = 'Top-quarter implied value, growing, no caps apply.';
@@ -516,7 +554,7 @@
     var body = el('div', { class: 'detail-body' });
     body.appendChild(el('div', { class: verdictClass },
       el('span', { class: 'verdict-tier', text: verdictTier }),
-      el('p', { class: 'verdict-note', text: verdictNote })
+      el('p', { class: 'verdict-note', text: verdictNote + ' Farm verdict ' + row.verdict_tier + ': ' + (row.net_per_hour_usd > 0 ? '+' : '') + '$' + row.net_per_hour_usd.toFixed(2) + ' net per hour of holding, after $' + row.farm_summary.capital_usd + ' capital and $' + row.farm_summary.gas_usd + ' gas over ' + row.farm_summary.hold_days + ' days.' })
     ));
     body.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'Implied value' }),
@@ -525,6 +563,9 @@
         el('div', null, el('span', { text: 'Fitted multiple' }), el('b', { class: 'num', text: fmtMult(row.category_multiple) })),
         el('div', null, el('span', { text: 'Category effect' }), el('b', { class: 'num', text: (row.category_effect >= 0 ? '+' : '') + row.category_effect.toFixed(3) + ' (' + row.multiple_basis + ')' })),
         el('div', null, el('span', { text: 'Seven-day growth' }), el('b', { class: 'num', text: fmtPct(row.change_7d) })),
+        el('div', null, el('span', { text: 'Category reference week' }), el('b', { class: 'num', text: fmtPct(row.growth_reference) })),
+        el('div', null, el('span', { text: 'Growth vs category' }), el('b', { class: 'num', text: fmtPct(row.growth_relative_pct) })),
+        el('div', null, el('span', { text: 'Age band (odds)' }), el('b', { class: 'num', text: row.odds_band })),
         el('div', null, el('span', { text: 'Growth multiplier' }), el('b', { class: 'num', text: fmt4(row.growth_multiplier) })),
         el('div', null, el('span', { text: 'Maturity multiplier' }), el('b', { class: 'num', text: fmt4(row.maturity_multiplier) })),
         el('div', null, el('span', { text: 'Age with no token' }), el('b', { class: 'num', text: fmtAge(row.age_days) })),
@@ -577,7 +618,8 @@
     shell.appendChild(formulaStrip());
     shell.appendChild(controls());
     shell.appendChild(state.tab === 'pre-token' ? boardTable() : liveTable());
-    if (state.tab === 'pre-token') shell.appendChild(modelPanel());
+    if (state.tab === 'pre-token') shell.appendChild(lanesPanel(),
+    modelPanel());
     shell.appendChild(footer());
     app.appendChild(shell);
     app.setAttribute('aria-busy', 'false');

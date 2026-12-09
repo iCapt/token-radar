@@ -60,8 +60,9 @@ export interface Snapshot {
 /** The model's constants, as the dashboard states them. */
 export interface ModelConstants {
   growth_weight: number;
-  growth_floor: number;
-  growth_cap: number;
+  growth_rel_floor: number;
+  growth_rel_cap: number;
+  growth_rel_k: number;
   maturity_floor: number;
   maturity_range: number;
   maturity_days: number;
@@ -75,8 +76,9 @@ export interface ModelConstants {
 
 export const MODEL: ModelConstants = {
   growth_weight: 0.5,
-  growth_floor: -60,
-  growth_cap: 120,
+  growth_rel_floor: -30,
+  growth_rel_cap: 60,
+  growth_rel_k: 5,
   maturity_floor: 0.6,
   maturity_range: 0.4,
   maturity_days: 1095,
@@ -86,10 +88,13 @@ export const MODEL: ModelConstants = {
   min_category_n: 3,
   shrink_k: 3,
   odds_k: 10,
+  odds_band_k: 10,
+  odds_cell_min: 5,
+  farm_farm_per_hour: 1,
 };
 
 /** The model's version label: the dashboard names it. */
-export const MODEL_VERSION = 'radar-3';
+export const MODEL_VERSION = 'radar-5';
 
 /** How many live-token protocols the Live token view carries, by market cap. */
 export const LIVE_ROWS = 24;
@@ -167,6 +172,9 @@ export interface BoardRow {
   model: {
     category_multiple: number;
     growth_pct: number;
+    growth_reference: number;
+    growth_relative_pct: number;
+    odds_band: string;
     growth_multiplier: number;
     maturity_multiplier: number;
     age_days: number | null;
@@ -192,6 +200,12 @@ export interface RadarRow {
   age_days: number | null;
   implied_value_usd: number;
   category_multiple: number;
+  growth_reference: number;
+  growth_relative_pct: number;
+  odds_band: string;
+  verdict_tier: 'FARM' | 'WATCH' | 'SKIP';
+  net_usd: number;
+  net_per_hour_usd: number;
   growth_multiplier: number;
   maturity_multiplier: number;
   token_odds: number;
@@ -227,6 +241,12 @@ export interface RadarData {
   effects: CategoryEffect[];
   odds: TokenOdds[];
   global_odds: number;
+  odds_cells: OddsCellRow[];
+  odds_diag: { auc: number; brier: number; table: OddsDiagRow[] };
+  placebo: { shuffled: string; real_rmse: number; placebo_rmse: number; rejected: boolean };
+  momentum: { global: number; table: MomentumRow[]; reference: Record<string, number> };
+  lanes: Lane[];
+  ledger: { total: number; ranked: number; live: number; left_out: number; above_floor: number };
   excluded: ExcludedRow[];
   watchlist: string[];
   rows: RadarRow[];
@@ -426,12 +446,231 @@ export function oddsFor(p: SnapshotProtocol, odds: { byCategory: Map<string, num
   return odds.byCategory.get(key) ?? odds.global;
 }
 
+/** The age bands the odds model splits by: how long a protocol has existed. */
+export function bandFor(age: number | null): string {
+  const a = age ?? 365;
+  if (a < 365) return 'under 1y';
+  if (a < 730) return '1-2y';
+  return 'over 2y';
+}
+
+/** One category's momentum reference: its median 7-day growth, shrunk toward the board's. */
+export interface MomentumRow {
+  category: string;
+  n: number;
+  median: number;
+}
+
+/** Growth is judged relative to the category: small categories lean toward the board's median, large ones keep their own. */
+export function momentumTable(
+  rows: { category: string | null; change_7d: number | null }[],
+  model: ModelConstants,
+): { byCategory: Map<string, number>; global: number; table: MomentumRow[]; reference: Map<string, number> } {
+  const groups = new Map<string, number[]>();
+  const all: number[] = [];
+  for (const r of rows) {
+    const g = finite(r.change_7d, 0);
+    all.push(g);
+    const key = r.category ?? 'Other';
+    const arr = groups.get(key) ?? [];
+    arr.push(g);
+    groups.set(key, arr);
+  }
+  const global = median(all);
+  const byCategory = new Map<string, number>();
+  const reference = new Map<string, number>();
+  const table: MomentumRow[] = [];
+  for (const [category, arr] of [...groups.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
+    const catMedian = median(arr);
+    byCategory.set(category, catMedian);
+    const ref = global + (arr.length / (arr.length + model.growth_rel_k)) * (catMedian - global);
+    reference.set(category, ref);
+    table.push({ category, n: arr.length, median: round4(catMedian) });
+  }
+  return { byCategory, global, table, reference };
+}
+
+/** Token odds per category x age-band cell, shrunk toward the global share. */
+export interface OddsCellRow {
+  category: string;
+  band: string;
+  n: number;
+  tokenized: number;
+  odds: number;
+}
+
+export function oddsCellTable(
+  protocols: SnapshotProtocol[],
+  asOf: string,
+  model: ModelConstants,
+  global: number,
+): { byCell: Map<string, { odds: number; n: number }>; table: OddsCellRow[] } {
+  const counts = new Map<string, { t: number; n: number }>();
+  for (const p of protocols) {
+    if (p.category === 'CEX') continue;
+    const key = (p.category ?? 'Other') + '|' + bandFor(ageDays(asOf, p.listed_at));
+    const c = counts.get(key) ?? { t: 0, n: 0 };
+    c.n += 1;
+    if (p.mcap_usd !== null) c.t += 1;
+    counts.set(key, c);
+  }
+  const byCell = new Map<string, { odds: number; n: number }>();
+  const table: OddsCellRow[] = [];
+  for (const [key, c] of [...counts.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
+    const odds = (c.t + model.odds_band_k * global) / (c.n + model.odds_band_k);
+    byCell.set(key, { odds, n: c.n });
+    const split = key.split('|');
+    table.push({ category: split[0]!, band: split[1]!, n: c.n, tokenized: c.t, odds: round4(odds) });
+  }
+  return { byCell, table };
+}
+
+/** The token odds one protocol gets: its category x band cell when well-populated, else the category's, else the global share. */
+export function oddsForBanded(
+  p: SnapshotProtocol,
+  odds: { byCategory: Map<string, number>; global: number },
+  cells: { byCell: Map<string, { odds: number; n: number }> },
+  model: ModelConstants,
+  asOf: string,
+): number {
+  const key = (p.category ?? 'Other') + '|' + bandFor(ageDays(asOf, p.listed_at));
+  const cell = cells.byCell.get(key);
+  if (cell && cell.n >= model.odds_cell_min) return cell.odds;
+  return odds.byCategory.get(p.category ?? 'Other') ?? odds.global;
+}
+
+/** How well the token odds predict the record: AUC (pairwise rank separation) and Brier, overall and per band. */
+export interface OddsDiagRow {
+  band: string;
+  n: number;
+  auc: number | null;
+  brier: number | null;
+}
+
+export function oddsDiagnostics(
+  protocols: SnapshotProtocol[],
+  asOf: string,
+  odds: { byCategory: Map<string, number>; global: number },
+  cells: { byCell: Map<string, { odds: number; n: number }> },
+  model: ModelConstants,
+): { auc: number; brier: number; table: OddsDiagRow[] } {
+  const scored = protocols
+    .filter((p) => p.category !== 'CEX')
+    .map((p) => ({
+      pr: oddsForBanded(p, odds, cells, model, asOf),
+      y: p.mcap_usd !== null ? 1 : 0,
+      band: bandFor(ageDays(asOf, p.listed_at)),
+    }));
+  const aucOf = (list: typeof scored): number | null => {
+    const pos = list.filter((s) => s.y === 1);
+    const neg = list.filter((s) => s.y === 0);
+    if (pos.length === 0 || neg.length === 0) return null;
+    let wins = 0;
+    for (const a of pos) {
+      for (const b of neg) {
+        if (a.pr > b.pr) wins += 1;
+        else if (a.pr === b.pr) wins += 0.5;
+      }
+    }
+    return wins / (pos.length * neg.length);
+  };
+  const brierOf = (list: typeof scored): number | null => {
+    if (!list.length) return null;
+    return list.reduce((s, x) => s + (x.pr - x.y) * (x.pr - x.y), 0) / list.length;
+  };
+  const table: OddsDiagRow[] = ['under 1y', '1-2y', 'over 2y'].map((band) => {
+    const list = scored.filter((s) => s.band === band);
+    const auc = aucOf(list);
+    const brier = brierOf(list);
+    return { band, n: list.length, auc: auc === null ? null : round4(auc), brier: brier === null ? null : round4(brier) };
+  });
+  const auc = aucOf(scored);
+  const brier = brierOf(scored);
+  return { auc: auc === null ? 0.5 : round4(auc), brier: brier === null ? 0 : round4(brier), table };
+}
+
+/** The placebo: the same fit with TVLs shuffled (reverse slug order). A real signal must beat it on held-out error. */
+export function placeboTest(
+  snapshot: Snapshot,
+  model: ModelConstants,
+  realRmse: number,
+): { shuffled: string; real_rmse: number; placebo_rmse: number; rejected: boolean } {
+  const bySlug = [...snapshot.protocols].sort((a, b) => (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0));
+  const tvls = bySlug.map((p) => p.tvl_usd);
+  const shuffled = bySlug.map((p, i) => ({ ...p, tvl_usd: tvls[tvls.length - 1 - i]! }));
+  const placebo = fitValueModel(shuffled as SnapshotProtocol[], snapshot.as_of, model);
+  return {
+    shuffled: 'tvl reversed by slug',
+    real_rmse: round4(realRmse),
+    placebo_rmse: round4(placebo.diagnostics.loo_rmse),
+    rejected: realRmse < placebo.diagnostics.loo_rmse,
+  };
+}
+
+/** The named sector lanes the dashboard groups the board into. */
+export const LANES: { name: string; test: RegExp }[] = [
+  { name: 'Lending', test: /lend|cdp|collateral/i },
+  { name: 'DEX', test: /dex|liquidity|leveraged farm|\bfarm\b/i },
+  { name: 'Yield', test: /yield/i },
+  { name: 'Perps & staking', test: /perp|derivative|option|synthetic|basis|staking|restak/i },
+  { name: 'RWA & curators', test: /rwa|real world|curator|allocator|vault/i },
+];
+
+/** One lane: its rows, medians, and the row that leads it. */
+export interface Lane {
+  name: string;
+  rows: number;
+  median_tvl_usd: number;
+  median_growth: number;
+  median_implied_usd: number;
+  leader: string;
+  leader_implied_usd: number;
+}
+
+export function lanesTable(board: BoardRow[]): Lane[] {
+  const grouped = LANES.map((l) => ({ name: l.name, rows: board.filter((r) => l.test.test(r.category ?? '')) }));
+  const matched = new Set(grouped.flatMap((l) => l.rows.map((r) => r.slug)));
+  grouped.push({ name: 'Other lanes', rows: board.filter((r) => !matched.has(r.slug)) });
+  return grouped.map((lane) => {
+    const rows = lane.rows;
+    if (rows.length === 0) {
+      return { name: lane.name, rows: 0, median_tvl_usd: 0, median_growth: 0, median_implied_usd: 0, leader: '\u2014', leader_implied_usd: 0 };
+    }
+    const leader = [...rows].sort((a, b) => b.implied_value_usd - a.implied_value_usd)[0]!;
+    return {
+      name: lane.name,
+      rows: rows.length,
+      median_tvl_usd: Math.round(median(rows.map((r) => r.tvl_usd))),
+      median_growth: round4(median(rows.map((r) => finite(r.change_7d, 0)))),
+      median_implied_usd: Math.round(median(rows.map((r) => r.implied_value_usd))),
+      leader: leader.name,
+      leader_implied_usd: leader.implied_value_usd,
+    };
+  });
+}
+
+/** One-word verdict from the costed farm plan: expected value left per hour of holding.
+ * FARM = at or above the board's median net-per-hour, WATCH = positive but below it, SKIP = net at or below zero. */
+export function verdictFor(
+  implied: number,
+  summary: { capital_usd: number; gas_usd: number; hold_days: number },
+  farmPerHour: number,
+): { tier: 'FARM' | 'WATCH' | 'SKIP'; net_usd: number; net_per_hour_usd: number } {
+  const net = implied - summary.capital_usd - summary.gas_usd;
+  const perHour = net / (summary.hold_days * 24);
+  const tier = perHour >= farmPerHour ? 'FARM' : perHour > 0 ? 'WATCH' : 'SKIP';
+  return { tier, net_usd: Math.round(net), net_per_hour_usd: Math.round(perHour * 100) / 100 };
+}
+
+
 /** The multipliers and the implied value one protocol gets under `model`. */
 export function impliedValue(
   protocol: SnapshotProtocol,
   asOf: string,
   fit: ValueFit,
   odds: { byCategory: Map<string, number>; global: number },
+  cells: { byCell: Map<string, { odds: number; n: number }> },
+  momentum: { byCategory: Map<string, number>; global: number; reference: Map<string, number> },
   model: ModelConstants = MODEL,
 ): {
   implied: number;
@@ -439,6 +678,9 @@ export function impliedValue(
   catMultiple: number;
   tokenOdds: number;
   growthPct: number;
+  growthRef: number;
+  growthRel: number;
+  band: string;
   growthMult: number;
   maturityMult: number;
   age: number | null;
@@ -447,15 +689,17 @@ export function impliedValue(
 } {
   const age = ageDays(asOf, protocol.listed_at);
   const { multiple: catMultiple, effect, basis } = fittedMultiple(protocol, fit, model);
-  const tokenOdds = oddsFor(protocol, odds);
+  const tokenOdds = oddsForBanded(protocol, odds, cells, model, asOf);
   const rawGrowth = finite(protocol.change_7d, 0);
-  const growthPct = Math.min(model.growth_cap, Math.max(model.growth_floor, rawGrowth));
-  const growthMult = 1 + (growthPct / 100) * model.growth_weight;
+  const growthRef = momentum.reference.get(protocol.category ?? 'Other') ?? momentum.global;
+  const growthRel = Math.min(model.growth_rel_cap, Math.max(model.growth_rel_floor, rawGrowth - growthRef));
+  const growthPct = growthRel;
+  const growthMult = 1 + (growthRel / 100) * model.growth_weight;
   const ageForModel = age ?? model.unknown_age_days;
   const maturityMult = model.maturity_floor + (Math.min(Math.max(ageForModel, 0), model.maturity_days) / model.maturity_days) * model.maturity_range;
   const conditional = Math.max(1, Math.round(protocol.tvl_usd * catMultiple * growthMult * maturityMult));
   const implied = Math.max(1, Math.round(conditional * tokenOdds));
-  return { implied, conditional, catMultiple, tokenOdds, growthPct, growthMult, maturityMult, age, effect, basis };
+  return { implied, conditional, catMultiple, tokenOdds, growthPct, growthRef, growthRel, band: bandFor(ageForModel), growthMult, maturityMult, age, effect, basis };
 }
 
 /** DefiLlama's version-marker rule: a name ending in a release is a pool of another protocol. */
@@ -531,8 +775,10 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL, fi
     .sort((a, b) => b.tvl_usd - a.tvl_usd || (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0));
   for (const p of early) chosen.set(p.slug, p);
 
+  const momentum = momentumTable([...chosen.values()], model);
+  const cells = oddsCellTable(snapshot.protocols, snapshot.as_of, model, useOdds.global);
   const scored = [...chosen.values()].map((p) => {
-    const v = impliedValue(p, snapshot.as_of, useFit, useOdds, model);
+    const v = impliedValue(p, snapshot.as_of, useFit, useOdds, cells, momentum, model);
     return { p, ...v };
   });
   scored.sort((a, b) => b.implied - a.implied || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0));
@@ -556,6 +802,9 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL, fi
       // these exact numbers, so its arithmetic and board.json agree to the dollar.
       category_multiple: s.catMultiple,
       growth_pct: s.growthPct,
+      growth_reference: s.growthRef,
+      growth_relative_pct: s.growthRel,
+      odds_band: s.band,
       growth_multiplier: s.growthMult,
       maturity_multiplier: s.maturityMult,
       age_days: s.age,
@@ -742,7 +991,9 @@ export function liveRows(snapshot: Snapshot): LiveRow[] {
 }
 
 /** A board row's compact form for data.js, with the farm plan generated in the page. */
-export function radarRow(row: BoardRow): RadarRow {
+export function radarRow(row: BoardRow, farmPerHour: number): RadarRow {
+  const farm = farmSummary(row, row.age_days);
+  const verdict = verdictFor(row.implied_value_usd, farm, farmPerHour);
   return {
     rank: row.rank,
     slug: row.slug,
@@ -756,13 +1007,19 @@ export function radarRow(row: BoardRow): RadarRow {
     age_days: row.age_days,
     implied_value_usd: row.implied_value_usd,
     category_multiple: row.model.category_multiple,
+    growth_reference: row.model.growth_reference,
+    growth_relative_pct: row.model.growth_relative_pct,
+    odds_band: row.model.odds_band,
     growth_multiplier: row.model.growth_multiplier,
     maturity_multiplier: row.model.maturity_multiplier,
     token_odds: row.model.token_odds,
     conditional_value_usd: row.model.conditional_value_usd,
     category_effect: row.model.category_effect,
     multiple_basis: row.model.multiple_basis,
-    farm_summary: farmSummary(row, row.age_days),
+    farm_summary: farm,
+    verdict_tier: verdict.tier,
+    net_usd: verdict.net_usd,
+    net_per_hour_usd: verdict.net_per_hour_usd,
   };
 }
 
@@ -770,10 +1027,16 @@ export function radarRow(row: BoardRow): RadarRow {
 export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): { board: BoardRow[]; radar: RadarData } {
   const fit = fitValueModel(snapshot.protocols, snapshot.as_of, model);
   const odds = tokenOddsTable(snapshot.protocols, model);
+  const cells = oddsCellTable(snapshot.protocols, snapshot.as_of, model, odds.global);
+  const diag = oddsDiagnostics(snapshot.protocols, snapshot.as_of, odds, cells, model);
   const board = buildBoard(snapshot, model, fit, odds);
   const live = liveRows(snapshot);
   const excluded = excludedRows(snapshot);
   const early = board.filter((r) => !snapshot.watchlist.includes(r.slug)).length;
+  const momentum = momentumTable(board, model);
+  const lanes = lanesTable(board);
+  const placebo = placeboTest(snapshot, model, fit.diagnostics.loo_rmse);
+  const farmPerHour = median(board.map((r) => { const f = farmSummary(r, r.age_days); return (r.implied_value_usd - f.capital_usd - f.gas_usd) / (f.hold_days * 24); }));
   const radar: RadarData = {
     as_of: snapshot.as_of,
     source: snapshot.source,
@@ -788,9 +1051,15 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     effects: fit.effects,
     odds: odds.table,
     global_odds: Math.round(odds.global * 1e4) / 1e4,
+    odds_cells: cells.table,
+    odds_diag: diag,
+    placebo,
+    momentum: { global: round4(momentum.global), table: momentum.table, reference: Object.fromEntries(momentum.reference) },
+    lanes,
+    ledger: { total: snapshot.protocols.length, ranked: board.length, live: live.length, left_out: excluded.length, above_floor: snapshot.protocols.length - board.length - live.length - excluded.length },
     excluded,
     watchlist: snapshot.watchlist,
-    rows: board.map(radarRow),
+    rows: board.map((r) => radarRow(r, farmPerHour)),
     live,
   };
   return { board, radar };

@@ -374,3 +374,16 @@ dialog.detail::backdrop { background: rgba(23, 34, 46, .45); }
 .excluded { margin: 6px 0 0; padding-left: 20px; columns: 2; column-gap: 32px; font-size: 13px; color: var(--muted); }
 .excluded li { break-inside: avoid; margin-bottom: 2px; }
 .excluded b { color: var(--ink); font-weight: 600; }
+
+/* Sector lanes and row verdicts (radar-5) */
+.lane-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+@media (max-width: 860px) { .lane-grid { grid-template-columns: repeat(2, 1fr); } }
+.lane { border: 1px solid #e4dccc; border-radius: 10px; padding: 12px 14px; background: #fbf7ef; }
+.lane h3 { margin: 0 0 6px; font-size: 14px; }
+.lane-nums { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: #6b6357; }
+.lane-nums b { color: #2b2a26; }
+.lane .sub { margin: 8px 0 0; font-size: 12px; }
+td .verdict.farm, td .verdict.watch, td .verdict.skip { display: inline-block; padding: 2px 8px; border-radius: 999px; border: 1px solid #e4dccc; font-size: 12px; white-space: nowrap; }
+td .verdict.farm { background: #e7f4ec; border-color: #b5dfc4; }
+td .verdict.watch { background: #fdf6e3; border-color: #ecd9a0; }
+td .verdict.skip { background: #fbeaea; border-color: #e6b8b8; }
