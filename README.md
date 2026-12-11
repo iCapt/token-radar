@@ -25,9 +25,12 @@ and a row's verdict can never exceed what its own test error allows.
   be leakage; above- vs below-floor miscalibration is ±0.02, under one
   standard error), so they carry their category-and-age-band cell odds
   like any other row.
-- **Model.** One log-linear fit on the snapshot's own tokenized peers
-  (n = 87): log(mcap / TVL) ~ log TVL, OLS, plus a category effect
-  (shrunk toward the global fit when a category has few peers).
+- **Model.** F3: one log-linear fit on the snapshot's own tokenized
+  peers (n = 87): log(mcap / TVL) ~ log TVL + log1p fees7 (7-day
+  fees), OLS. A category effect was tested and gave NO GAIN, so it is
+  not in the model. Fees disclosure: fees7 = 0 in 79/198 rows
+  (39.9%) = 69 missing + 10 genuinely zero; missing fees are treated
+  as 0, disclosed here and on the dashboard.
   Implied value = TVL × fitted multiple × growth × momentum × maturity
   × token odds. Growth and momentum are bounded; age enters as a
   maturity multiplier; token odds are W95 — the category-and-age-band
@@ -52,23 +55,23 @@ and a row's verdict can never exceed what its own test error allows.
 
 | Test | Result | Threshold / baseline |
 |---|---|---|
-| Holdout RMSE (every 5th peer, n = 17) | 1.9076 (R² 0.211) | median baseline 2.3013 |
-| Fit R² | 0.2384 | — |
-| LOO RMSE | 1.9236 (MAE 1.4184) | median baseline 2.1745 (MAE 1.6645) |
-| Walk-forward RMSE (fit 60, test 27) | 2.3685 (R² 0.183) | median baseline 2.6965 |
-| LOCO worst | Bridge 2.3102 (5 peers) | baseline 2.0683 |
+| Holdout RMSE (every 5th peer, n = 17) | 1.8408 (R² +0.2655) | line baseline 1.9076 (R² +0.2112) |
+| Fit R² (full fit) | 0.2862 | — |
+| LOO RMSE | 1.8829 | — |
+| Walk-forward RMSE | 2.2902 | — |
 | Odds AUC, W95 (LOO) | 0.6739 | ≥ 0.65 |
 | Odds Brier, W95 (LOO) | 0.1466 | constant baseline 0.1536 |
 | Odds AUC, cell-only (LOO) | 0.6616 | — |
-| Placebo R² (median, 100 seeds 0–99) | 0.0046 | ≤ 0.05 |
+| Placebo R² (median, 100 seeds) | 0.0168 | ≤ 0.05 |
 
-**Placebo, reported as a distribution, not one draw.** The original
-single-seed result (seed 42, R² 0.0681, MISS vs the 0.05 threshold)
-stays on record here: it was a tail draw — 2 of the 100 fixed seeds
-score above it (median 0.0046, mean 0.0104, 3% of seeds above 0.05).
-The display moved to the median over 100 fixed seeds as a post-hoc
-test-design change, disclosed on the dashboard; the seed-42 value was
-NOT re-drawn to pass. The real R² (0.238) is ~50× the placebo median.
+**Placebo, reported as a distribution, not one draw.** For F3 the
+placebo passes: median R² over 100 seeds is 0.0168 and seed 42 is
+0.0112, both under the 0.05 threshold. History is not rewritten: the
+original single-seed result for the earlier line model (seed 42,
+R² 0.0681) was a MISS against the 0.05 threshold and stays on record
+as a miss; the display moved to the median over 100 fixed seeds as a
+post-hoc test-design change, disclosed on the dashboard. The real
+full-fit R² (0.2862) is ~17× the F3 placebo median.
 
 ## Odds model (v1.2): W95 adopted, Model B not adopted
 
@@ -89,13 +92,15 @@ NOT re-drawn to pass. The real R² (0.238) is ~50× the placebo median.
 ## Experiments that did not make the board
 
 - **Multi-predictor: KILL.** Log TVL + chain breadth + age + 7-day change
-  scores holdout RMSE 1.9312 (threshold < 1.9076), full R² 0.2517
-  (passes > 0.2384), LOO 2.0107, walk-forward 2.6881 (worse than the
-  median baseline 2.6965). It lost on every check across 20+
-  specifications, so the board keeps the single-predictor line.
+  scores holdout RMSE 1.9312 (threshold < 1.9076, the line baseline),
+  full R² 0.2517 (passes > 0.2384), LOO 2.0107, walk-forward 2.6881.
+  Across 20+ specifications none beat the line outside noise — until
+  F3 (line + log1p fees7), the first external feature to beat the line
+  on all five checks, which is the model now on the board.
 - **Chain-median: REJECT.** Median multiple per first chain: standalone
-  holdout 2.3191; as an offset to the line 1.9114 — neither beats 1.9076.
-  Category median was not used (holdout 2.30, no better than baseline).
+  holdout 2.3191; as an offset to the line 1.9114 — neither beats the
+  1.9076 line baseline. Category median was not used (holdout 2.30, no
+  better than baseline), and a category effect gave NO GAIN.
 
 ## The 758-ledger
 
@@ -132,18 +137,13 @@ a break-even deposit ("pays from $X"), and a sensitivity matrix
 At the farm plan's $50–$250 capital nothing passes — that is ticket
 size, not the model.
 
-## Top ten
+## Top five (implied value, F3 board)
 
-1. BitFi Basis — $13,265,007 (OFF-LIST)
-2. Polymarket International — $11,066,644 (OFF-LIST)
-3. Aegis YUSD — $6,399,227
-4. Liminal Basis — $5,730,932
-5. OpenTrade — $5,014,904
-6. OnRe — $4,749,491
-7. Hive Protocol — $4,685,981
-8. BounceBit Prime — $4,083,325
-9. Anemoy Capital — $3,944,612
-10. b14g — $3,934,627
+1. BitFi Basis — $22.99M
+2. Hive Protocol — $9.32M
+3. Liminal Basis — $7.91M
+4. Anemoy Capital — $7.50M
+5. Lofty — $6.66M
 
 ## Run it
 
