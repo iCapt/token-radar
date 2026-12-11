@@ -1,8 +1,10 @@
-# Token Radar — 198 ranked, 40/40 watchlist: holdout 1.908, AUC 0.674 — every implied value tested 3 ways
+# Token Radar — 198 ranked, 40/40 watchlist, 758 accounted for: 198/198 recomputed, 0 diffs — holdout 1.841, AUC 0.674, placebo 0.017
 
 [![make.fun · token-radar-01](https://make.fun/badge/token-radar-01.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 [![rank](https://make.fun/badge/token-radar-01/iCapt/token-radar/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 [![reward](https://make.fun/badge/token-radar-01/iCapt/token-radar/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+
+Bounty: https://make.fun/bounty/token-radar-01
 
 A radar for token launches that have not happened yet, ranked by what they
 could be worth. Every implied value is fitted from the snapshot and tested
@@ -39,10 +41,8 @@ and a row's verdict can never exceed what its own test error allows.
   its odds cell's size; low confidence caps the verdict at SKIP, medium
   at WATCH. The cap reason is printed on the row. FARM additionally
   needs the economics hurdle (below) and the top-quartile implied value.
-  Verdicts: FARM 2, WATCH 7, SKIP 189. Confidence: high 55, medium 104,
-  low 39. 196 rows carry a cap reason (economics, confidence, or an old
-  condition). The 2 FARM rows are Theo Network (thBILL), $51.92/hr, and
-  BinaryX Platform, $34.48/hr.
+  Verdicts: FARM 2, WATCH 11, SKIP 185. The 2 FARM rows are Sygnum
+  (rank 23), $41.34/hr, and Theo Network thBILL (rank 29), $41.89/hr.
 - **Lanes.** 10 sector lanes from the snapshot's category histogram,
   each 5–34 rows (cap 25% of 198 = 49): Risk Curators 34, Lending 28,
   Other 27, DEX 24, Yield 24, Capital Allocators 18, RWA 16, Perps &
@@ -154,4 +154,4 @@ node main.ts --input <snapshot.json> --output <dir>
 Reads `/input/snapshot.json` by default, writes `board.json`, `data.js`,
 copies `dashboard/` and `screenshots/`, writes `dossier.json`. Two runs
 are byte-identical (deterministic: fixed seeds, sorted iteration, no
-wall-clock in outputs). Dashboard source: 65,503 bytes (limit 65,536).
+wall-clock in outputs). Dashboard source: 65,512 bytes (limit 65,536).
