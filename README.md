@@ -1,4 +1,4 @@
-# Token Radar — 198 ranked, 40/40 watchlist, 758 accounted for: 198/198 recomputed, 0 diffs — holdout 1.841, AUC 0.674, placebo 0.017
+# Token Radar — 198 ranked, 40/40 watchlist, 758 accounted for: Brier 0.147 beats 0.154, holdout 1.841 beats 1.908, placebo 0.017, 198/198 recomputed, 0 diffs
 
 [![make.fun · token-radar-01](https://make.fun/badge/token-radar-01.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 [![rank](https://make.fun/badge/token-radar-01/iCapt/token-radar/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)

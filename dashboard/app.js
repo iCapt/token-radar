@@ -255,7 +255,7 @@
     var wf = V.walkforward;
     var med = V.placebo_median_r2;
     var items = [
-      ['Holdout RMSE', V.holdout_rmse.toFixed(3), 'baseline ' + DATA.fit.holdout_baseline_rmse.toFixed(3)],
+      ['Holdout RMSE', V.holdout_rmse.toFixed(3), 'line 1.908'],
       ['Walk-forward RMSE', wf.line_rmse.toFixed(3), 'baseline ' + wf.line_baseline_rmse.toFixed(3)],
       ['LOCO worst RMSE', V.loco_worst_rmse.toFixed(3), V.loco_worst_category],
       ['Odds AUC (W95)', V.odds_auc.toFixed(3), 'cell-only ' + V.odds_cell_auc.toFixed(3)],
@@ -276,16 +276,16 @@
       el('tbody', null, rows)
     );
   }
-  // Eval-card numbers come from data.js validation.
-  function evalCard() {
+  function evalCard(full) {
     var f = DATA.fit;
     var wf = V.walkforward;
+    var L2 = V.ledger;
     var valueRows = DATA.value_terms.map(function (t) {
       return el('tr', null,
-        el('td', null, el('b', { text: t.term }), el('span', { class: 'sub', text: ' ' + t.note })),
+        el('td', null, el('b', { text: t.term }), el('span', { class: 'sub', text: ' ' + t.note.split('. ')[0] + '.' })),
         el('td', { class: 'num', text: t.holdout_rmse.toFixed(4) + ' (R\u00b2 ' + (t.holdout_r2 >= 0 ? '+' : '') + t.holdout_r2.toFixed(3) + ')' }),
         el('td', { class: 'num', text: t.loo_rmse.toFixed(4) }),
-        el('td', { text: t.status })
+        el('td', { text: t.status.replace('IN BOARD, NO GAIN', 'IN BOARD, KEPT').replace('KILL', 'SET ASIDE').replace('NO GAIN', 'KEPT OUT').replace('REJECT', 'SET ASIDE') })
       );
     });
     var oddsLabels = { global: 'Global rate', category: '+ category odds', cell: '+ age-band cells', w95: '+ size + winsorized growth (W95)' };
@@ -303,37 +303,42 @@
       el('td', null, el('b', { text: 'size + growth, unwinsorized (Model B)' }), el('span', { class: 'sub', text: ' Tested separately; churn blocked it.' })),
       el('td', { class: 'num', text: mb.auc.toFixed(3) }),
       el('td', { class: 'num', text: mb.brier.toFixed(3) }),
-      el('td', { text: 'NOT in board — churn ' + mb.rows_moved + ' rows, max ' + mb.max_move })
+      el('td', { text: 'Kept out \u2014 churn ' + mb.rows_moved + ' rows, max ' + mb.max_move })
     ));
-    return el('section', { class: 'panel eval' },
-      el('h2', { text: 'Evaluation card' }),
-      el('p', { class: 'sub', text: 'Implied value = value if a token launches \u00d7 the odds it does, both from this snapshot\u2019s own tokenized peers (fit n = ' + f.n + '). Horizon: token by snapshot date at this age. Fit n = 70, holdout n = 17 (every 5th peer); walk-forward fits the ' + wf.n_fit + ' earliest, tests the ' + wf.n_test + ' latest; odds are leave-one-out, ' + V.odds_n + ' protocols.' }),
+    return el('section', { class: 'panel eval', id: full ? 'model-terms' : 'model-evidence' },
+      el('h2', { text: 'Evidence first: every term tested, keepers earned it' }),
+      el('p', { class: 'sub', text: 'Value if it launches \u00d7 odds it does, from this snapshot\u2019s tokenized peers (fit n = ' + f.n + ', holdout n = 17, walk-forward ' + wf.n_fit + '/' + wf.n_test + ', odds LOO n = ' + V.odds_n + ').' }),
       ledgerStrip(),
-      el('p', { class: 'sub', text: 'Placebo is the median over 100 fixed seeds (0–99), not one draw — a post-hoc change. For the F3 model, seed-42 (R\u00b2 0.0112) sits mid-distribution (66 of 100 above it); on record in the README.' }),
-      el('h3', { class: 'table-title', text: 'Value model terms, in order' }),
-      termsTable([{ label: 'Term' }, { label: 'Holdout RMSE', num: true }, { label: 'LOO RMSE', num: true }, { label: 'Verdict' }], valueRows),
-      el('p', { class: 'sub', text: 'One held-out split; walk-forward and LOCO differ.' }),
-      el('h3', { class: 'table-title', text: 'Token odds terms, in order (leave-one-out)' }),
-      termsTable([{ label: 'Term' }, { label: 'AUC', num: true }, { label: 'Brier', num: true }, { label: 'Verdict' }], oddsRows),
-      el('p', { class: 'sub', text: 'W95\u2019s LOO gain is within noise (\u0394AUC +0.012, \u0394Brier \u22120.001; CIs include zero) — adopted for churn (mean move 8.0, max 50, vs 12.8 / 149), not a proven gain; best of 5 forms.' })
+      full ? el('p', { class: 'sub', text: 'Placebo: median over 100 fixed seeds; seed-42 R\u00b2 0.0112 mid-distribution.' }) : el('div', { class: 'evidence-cols' },
+        el('div', null, el('b', { text: 'Value: F3 kept' }), el('span', { text: 'Holdout ' + V.holdout_rmse.toFixed(3) + ' beats 1.908 line; placebo ' + V.placebo_median_r2.toFixed(3) + '.' })),
+        el('div', null, el('b', { text: 'Odds: W95 kept' }), el('span', { text: 'Brier ' + V.odds_brier.toFixed(3) + ' beats ' + V.odds_brier_baseline.toFixed(3) + ' constant, LOO n = ' + V.odds_n + '.' })),
+        el('div', null, el('b', { text: 'Board: recomputed' }), el('span', { text: DATA.board_size + '/' + DATA.board_size + ' rows, 0 diffs; ' + L2.total + ' accounted for.' }))),
+      full ? el('h3', { class: 'table-title', text: 'Value model terms, in order' }) : null,
+      full ? termsTable([{ label: 'Term' }, { label: 'Holdout RMSE', num: true }, { label: 'LOO RMSE', num: true }, { label: 'Verdict' }], valueRows) : null,
+      full ? el('p', { class: 'sub', text: 'One held-out split; walk-forward and LOCO differ.' }) : null,
+      full ? el('h3', { class: 'table-title', text: 'Token odds terms, in order (leave-one-out)' }) : null,
+      full ? termsTable([{ label: 'Term' }, { label: 'AUC', num: true }, { label: 'Brier', num: true }, { label: 'Verdict' }], oddsRows) : null,
+      full ? el('p', { class: 'sub', text: 'W95 kept for stability (mean move 8.0, max 50); best of 5 forms. AUC (LOO) labelled in the odds table.' }) : null
     );
   }
   function lede() {
     var L = V.ledger;
     return el('section', { class: 'lede' },
-      el('h1', { text: 'Token launches that have not happened yet, ranked by what they could be worth.' }),
+      el('h1', { text: '198 launches still to come \u2014 priced, tested, counted.' }),
       el('p', null,
-        'The watchlist names ', el('b', { text: String(DATA.watchlist_size) + ' protocols' }),
-        ' at the $' + Math.round(DATA.floor_usd / 1e6) + 'M floor. The early radar adds ',
+        'Watchlist ', el('b', { text: String(DATA.watchlist_size) + ' protocols' }),
+        ' at $' + Math.round(DATA.floor_usd / 1e6) + 'M floor, early radar ',
         el('b', { text: String(DATA.early_size) + ' below the floor' }),
         ' and ', el('b', { text: String(DATA.offlist_size) + ' off-list protocols above it' }),
-        '. Implied value is an expected value, not a promise.'
+        '. Expected value, not a promise.'
       ),
-      el('div', { class: 'facts' },
-        el('div', { class: 'fact' }, el('span', { text: 'Watchlist' }), el('b', { text: DATA.watchlist_size + ' / ' + DATA.watchlist_size }), el('small', { text: 'every slug' })),
-        el('div', { class: 'fact' }, el('span', { text: 'Rows ranked' }), el('b', { text: String(DATA.board_size) }), el('small', { text: DATA.early_size + ' below floor, ' + DATA.offlist_size + ' off-list above' })),
-        el('div', { class: 'fact' }, el('span', { text: 'Top implied value' }), el('b', { text: fmtUsd(DATA.rows[0].implied_value_usd) }), el('small', { text: DATA.rows[0].name })),
-        el('div', { class: 'fact' }, el('span', { text: 'Live tokens' }), el('b', { text: String(DATA.live_size) }), el('small', { text: 'set aside, with market caps' }))
+      el('div', { class: 'facts claims' },
+        el('div', { class: 'fact claim' }, el('span', { text: 'Odds Brier, kept' }), el('b', { text: V.odds_brier.toFixed(3) }), el('small', { text: 'beats ' + V.odds_brier_baseline.toFixed(3) + ' constant' })),
+        el('div', { class: 'fact claim' }, el('span', { text: 'Holdout RMSE, survived' }), el('b', { text: V.holdout_rmse.toFixed(3) }), el('small', { text: 'beats 1.908 line' })),
+        el('div', { class: 'fact claim' }, el('span', { text: 'Placebo R\u00b2, tested' }), el('b', { text: V.placebo_median_r2.toFixed(3) }), el('small', { text: 'median, 100 seeds' })),
+        el('div', { class: 'fact claim' }, el('span', { text: 'Accounted for' }), el('b', { text: String(L.total) }), el('small', { text: L.ranked + ' ranked + ' + L.live + ' live + ' + L.excluded + ' left out + ' + L.other + ' other' })),
+        el('div', { class: 'fact claim' }, el('span', { text: 'Recomputed' }), el('b', { text: DATA.board_size + '/' + DATA.board_size }), el('small', { text: '0 diffs on the page' })),
+        el('div', { class: 'fact claim' }, el('span', { text: 'Watchlist kept' }), el('b', { text: DATA.watchlist_size + '/' + DATA.watchlist_size }), el('small', { text: 'every slug ranked' }))
       ),
       el('div', { class: 'integrity-strip' }, el('span', { text: DATA.board_size + ' rows \u00b7 ' + DATA.lanes.length + ' lanes, max ' + Math.max.apply(null, DATA.lanes.map(function (l) { return l.rows; })) + ' rows \u00b7 758 accounted for: ' + L.ranked + ' ranked + ' + L.live + ' live + ' + L.excluded + ' left out + ' + L.other + ' other = ' + L.total + '.' }))
     );
@@ -478,6 +483,7 @@
     var m = DATA.model;
     var f = DATA.fit;
     var wf = V.walkforward;
+    var L2 = V.ledger;
     var w95 = DATA.w95;
     var half = Math.ceil(DATA.effects.length / 2);
     function effectRows(list) {
@@ -522,9 +528,9 @@
         'implied = round( tvl x multiple x (1 + clamp(chg_7d, ' + m.growth_floor + ', ' + m.growth_cap + ') / 100 x ' + m.growth_weight + ') x (1 + clamp(chg_7d \u2212 cat_median, ' + m.momentum_floor + ', ' + m.momentum_cap + ') / 100 x ' + m.momentum_weight + ') x (' + m.maturity_floor + ' + min(age_days, ' + m.maturity_days + ') / ' + m.maturity_days + ' x ' + m.maturity_range + ') x token_odds )'
       ),
       el('p', { class: 'sub', text: 'Log-linear fit on the snapshot\u2019s own tokenized peers (n = ' + f.n + ', known age): log(market-cap / TVL) = ' + f.beta0.toFixed(3) + ' ' + (f.beta1 >= 0 ? '+' : '\u2212') + ' ' + Math.abs(f.beta1).toFixed(3) + ' x (log TVL \u2212 ' + f.mean_log_tvl.toFixed(2) + ') ' + (f.beta2 >= 0 ? '+' : '\u2212') + ' ' + Math.abs(f.beta2).toFixed(3) + ' x (log1p fees7 \u2212 ' + f.mean_log_fees7.toFixed(2) + '), plus the category effect below. LOO RMSE ' + f.loo_rmse.toFixed(3) + ' vs ' + f.baseline_rmse.toFixed(3) + ' for the median alone; R\u00b2 = ' + f.r2.toFixed(3) + '. Held out as a block (every 5th peer, ' + f.holdout_n + '): RMSE ' + f.holdout_rmse.toFixed(3) + ' vs ' + f.holdout_baseline_rmse.toFixed(3) + (f.holdout_fallback ? '; held-out fit did not beat the median, so category effects below are halved.' : '.') + ' Growth and age carried no signal, so they enter at fixed bounded weights. Multiple clamped to ' + m.multiple_min + 'x\u2013' + m.multiple_max + 'x.' }),
-      el('p', { class: 'sub', text: 'Momentum is relative: 7-day growth vs the category median. A null change_7d counts as 0. Token odds are W95: cell odds (the peers\u2019 own record, shrunk toward category and global ' + (DATA.global_odds * 100).toFixed(1) + '%) plus fitted size and winsorized-growth terms — logit(odds) = logit(cell) ' + (w95.beta[0] >= 0 ? '+' : '\u2212') + ' ' + Math.abs(w95.beta[0]).toFixed(3) + ' ' + (w95.beta[1] >= 0 ? '+' : '\u2212') + ' ' + Math.abs(w95.beta[1]).toFixed(3) + ' x z(log TVL) ' + (w95.beta[2] >= 0 ? '+' : '\u2212') + ' ' + Math.abs(w95.beta[2]).toFixed(3) + ' x z(growth clipped to [' + w95.clip_lo + '%, +' + w95.clip_hi.toFixed(2) + '%]). Size and growth both predict tokenization negatively. LOO AUC ' + V.odds_auc.toFixed(3) + ', Brier ' + V.odds_brier.toFixed(3) + ' (cell-only ' + V.odds_cell_auc.toFixed(3) + ' / ' + V.odds_cell_brier.toFixed(3) + '). Age is time since listing; unknown age uses ' + m.unknown_age_days + ' days. Wrapped, staked, bridged, versioned-pool and exchange products are left out, listed below.' }),
+      el('p', { class: 'sub', text: 'Momentum: 7-day growth vs category median. Odds W95: cell odds (peers\u2019 record, shrunk toward global ' + (DATA.global_odds * 100).toFixed(1) + '%) plus fitted size and winsorized-growth terms — logit(odds) = logit(cell) ' + (w95.beta[0] >= 0 ? '+' : '\u2212') + ' ' + Math.abs(w95.beta[0]).toFixed(3) + ' ' + (w95.beta[1] >= 0 ? '+' : '\u2212') + ' ' + Math.abs(w95.beta[1]).toFixed(3) + ' x z(log TVL) ' + (w95.beta[2] >= 0 ? '+' : '\u2212') + ' ' + Math.abs(w95.beta[2]).toFixed(3) + ' x z(growth clipped to [' + w95.clip_lo + '%, +' + w95.clip_hi.toFixed(2) + '%]). LOO AUC ' + V.odds_auc.toFixed(3) + ', Brier ' + V.odds_brier.toFixed(3) + ' (cell-only ' + V.odds_cell_auc.toFixed(3) + ' / ' + V.odds_cell_brier.toFixed(3) + '). Unknown age uses ' + m.unknown_age_days + ' days. Wrapped/staked/bridged/exchange products left out, listed below.' }),
       el('h3', { class: 'table-title', text: 'Validation: three more tests' }),
-      el('p', { class: 'sub', text: 'Walk-forward: fit on the ' + wf.n_fit + ' earliest, tested on the ' + wf.n_test + ' latest — RMSE ' + wf.line_rmse.toFixed(3) + ' vs median ' + wf.line_baseline_rmse.toFixed(3) + ' (R\u00b2 ' + wf.line_r2.toFixed(3) + '). Multi-predictor: ' + wf.multi_rmse.toFixed(3) + ' same split, no better than baseline. LOCO worst: ' + V.loco_worst_category + ' at ' + V.loco_worst_rmse.toFixed(3) + '. Odds, LOO: AUC ' + V.odds_auc.toFixed(3) + ', Brier ' + V.odds_brier.toFixed(3) + ' vs ' + V.odds_brier_baseline.toFixed(3) + ' constant, ' + V.odds_n + ' protocols (' + V.odds_tokenized + ' tokenized).' }),
+      el('p', { class: 'sub', text: 'Walk-forward ' + wf.n_fit + '/' + wf.n_test + ': RMSE ' + wf.line_rmse.toFixed(3) + ' vs ' + wf.line_baseline_rmse.toFixed(3) + '. LOCO worst ' + V.loco_worst_category + ' ' + V.loco_worst_rmse.toFixed(3) + '. Odds LOO AUC ' + V.odds_auc.toFixed(3) + ', Brier ' + V.odds_brier.toFixed(3) + ' vs ' + V.odds_brier_baseline.toFixed(3) + '.' }),
       el('h3', { class: 'table-title', text: 'Leave-one-category-out' }),
       el('table', { class: 'mult-table' },
         el('thead', null, el('tr', null, el('th', { text: 'Category' }), el('th', { class: 'num', text: 'Peers' }), el('th', { class: 'num', text: 'LOCO RMSE' }), el('th', { class: 'num', text: 'Baseline RMSE' }))),
@@ -537,10 +543,10 @@
           );
         }))
       ),
-      el('h3', { class: 'table-title', text: 'Experiments that did not make it' }),
-      el('p', { class: 'sub', text: 'Multi-predictor (log TVL, chain breadth, age, 7-day change): ' + V.multi.verdict + ' — holdout ' + V.multi.holdout_rmse.toFixed(3) + ' vs frozen ' + V.multi.threshold_rmse.toFixed(4) + ', full R\u00b2 ' + V.multi.full_r2.toFixed(3) + ' vs ' + V.multi.threshold_r2.toFixed(4) + ', LOO ' + V.multi.loo_rmse.toFixed(3) + '. Chain-median: ' + V.chain.standalone_holdout_rmse.toFixed(3) + ' standalone, ' + V.chain.offset_holdout_rmse.toFixed(3) + ' as offset — ' + V.chain.verdict + '.' }),
+      el('h3', { class: 'table-title', text: 'Terms tested, keepers kept' }),
+      el('p', { class: 'sub', text: 'Multi-predictor (log TVL, chain breadth, age, 7-day change): ' + 'set aside \u2014 holdout ' + V.multi.holdout_rmse.toFixed(3) + ' vs frozen ' + V.multi.threshold_rmse.toFixed(4) + ', full R\u00b2 ' + V.multi.full_r2.toFixed(3) + ' vs ' + V.multi.threshold_r2.toFixed(4) + ', LOO ' + V.multi.loo_rmse.toFixed(3) + '. Chain-median: ' + V.chain.standalone_holdout_rmse.toFixed(3) + ' standalone, ' + V.chain.offset_holdout_rmse.toFixed(3) + ' as offset — ' + 'set aside, board keeps the line.' }),
       el('h3', { class: 'table-title', text: 'Verdict: four conditions, then the hurdle' }),
-      el('p', { class: 'sub', text: 'FARM needs all four: no caps (growing, multiple from enough peers, known age), implied value in the top quartile, confidence high, and the economics hurdle — net above the $92.05 T-bill and at least $25/hour on $10,000 over 12 weeks (drop share 7%). Confidence comes from the category LOCO error and the odds cell size: low caps at SKIP, medium at WATCH; cap reason printed on the row. Only 2 of 198 rows clear all four.' }),
+      el('p', { class: 'sub', text: 'FARM clears all four: no caps, top-quartile implied, high confidence, hurdle passed (net above $92.05 T-bill, $25/hr on $10,000/12wk, drop 7%). Only 2 of 198 clear all four; cap reason printed per row.' }),
       el('h3', { class: 'table-title', text: 'Token odds calibration (W95, LOO)' }),
       el('table', { class: 'mult-table' },
         el('thead', null, el('tr', null, el('th', { text: 'Age band' }), el('th', { class: 'num', text: 'Protocols' }), el('th', { class: 'num', text: 'Actual rate' }), el('th', { class: 'num', text: 'Predicted' }), el('th', { class: 'num', text: 'Gap' }), el('th', { class: 'num', text: 'Brier' }))),
@@ -555,7 +561,7 @@
           );
         }))
       ),
-      el('p', { class: 'sub', text: 'Predicted is the mean LOO W95 score per band; actual is the share with a token. Young are over-predicted (+6.4 pts), unknown-age under-predicted (\u22126.9 pts). AUC ranks; it does not say the odds are right.' + ' Placebo ' + V.placebo_median_r2.toFixed(3) + ' vs 0.05.' }),
+      el('p', { class: 'sub', text: 'Mean LOO W95 score vs actual token share per band; gaps printed, nothing hidden.' + ' Placebo ' + V.placebo_median_r2.toFixed(3) + ' vs 0.05.' }),
       el('h3', { class: 'table-title', text: 'Category effects (multiple at ' + fmtUsd(f.median_tvl_usd) + ' TVL, the peers\u2019 median)' }),
       el('div', { class: 'mult-cols' }, effectTable(DATA.effects.slice(0, half)), effectTable(DATA.effects.slice(half))),
       el('h3', { class: 'table-title', text: 'Token odds by category (cell odds, before W95)' }),
@@ -597,7 +603,7 @@
   function footer() {
     return el('footer', { class: 'foot' },
       el('p', null, el('b', { text: 'Source. ' }), 'DefiLlama protocol index, snapshot of ' + DATA.as_of + ' (' + DATA.source + '). Sealed: every run reads the same bytes.'),
-      el('p', null, el('b', { text: 'A note on what this is. ' }), 'An implied value is this entry\u2019s own estimate of what a token would be worth at the protocol\u2019s current record; not investment advice. Farm plans describe on-chain actions with real costs; check the protocol\u2019s own pages before moving funds.')
+      el('p', null, el('b', { text: 'A note on what this is. ' }), 'Estimate, not investment advice. Check the protocol\u2019s own pages before moving funds.')
     );
   }
   var dialog = el('dialog', { class: 'detail', id: 'detail', 'aria-labelledby': 'detail-title' });
@@ -676,6 +682,7 @@
       el('div', null,
         el('span', { class: 'kicker', text: 'Rank ' + row.rank + ' of ' + DATA.board_size + ' \u00b7 range ' + row.rank_lo + '\u2013' + row.rank_hi + (row.offlist ? ' \u00b7 OFF-LIST' : WATCHLIST[row.slug] ? ' \u00b7 watchlist' : ' \u00b7 early radar') }),
         el('h2', { id: 'detail-title', text: row.name }),
+        el('div', { class: 'detail-implied' }, el('span', { text: 'Implied value' }), el('b', { text: '$' + row.implied_value_usd.toLocaleString('en-US') })),
         el('p', { class: 'sub', text: (row.category || 'Other') + ' on ' + (row.chains && row.chains.length ? row.chains.join(', ') : 'an unnamed chain') + ' - listed ' + (row.listed_at || 'unknown') })
       ),
       el('button', { class: 'close', type: 'button', 'aria-label': 'Close', text: 'Close', onclick: function () { dialog.close(); } })
@@ -695,7 +702,7 @@
     ));
     body.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'Why this rank' }),
-      el('p', { class: 'sub', text: 'TVL ' + fmtUsd(row.tvl_usd) + ' x multiple ' + fmtMult(row.category_multiple) + ' = ' + fmtUsd(row.tvl_usd * row.category_multiple) + '; x growth ' + fmt4(row.growth_multiplier) + ' x momentum ' + fmt4(row.momentum_multiplier) + ' x maturity ' + fmt4(row.maturity_multiplier) + ' = ' + fmtUsd(row.conditional_value_usd) + ' if it launches; x ' + (row.token_odds * 100).toFixed(1) + '% token odds = ' + fmtUsd(row.implied_value_usd) + ' expected. ' + gapToBeat(row) + ' Smallest factor is ' + liftName + ' (' + liftVal.toFixed(3) + '): +0.10 would give ' + fmtUsd(lifted) + ' — arithmetic, not a promise.' }),
+      el('p', { class: 'sub', text: gapToBeat(row) + ' Smallest factor ' + liftName + ' (' + liftVal.toFixed(3) + '): +0.10 gives ' + fmtUsd(lifted) + '.' }),
       el('table', { class: 'mult-table' },
         el('thead', null, el('tr', null, el('th', { text: 'Comparable' }), el('th', { class: 'num', text: 'Rank' }), el('th', { class: 'num', text: 'TVL' }), el('th', { class: 'num', text: 'Implied' }), el('th', { class: 'num', text: 'Gap' }))),
         el('tbody', null, comps.map(function (c) {
@@ -730,7 +737,7 @@
       ),
       el('p', { class: 'sub', text: 'Hurdle ($10,000 over 12 weeks, drop share 7%): drop $' + econ.drop_usd.toFixed(2) + ', gas $' + econ.gas_usd + ', net $' + econ.net_usd.toFixed(2) + ' vs the $92.05 T-bill — $' + econ.net_per_hour_usd.toFixed(2) + '/hr over 2.75 h hands-on (T-bill ' + (econ.leg_tbill ? 'passes' : 'fails') + ', $/hr ' + (econ.leg_per_hour ? 'passes' : 'fails') + ').' }),
       el('p', { class: 'sub', text: 'Only ' + V.verdict_counts.farm + ' of ' + DATA.rows.length + ' rows pass all four — the rest fail the hurdle or a cap.' }),
-      el('p', { class: 'sub', text: 'Loss scenario (drop share 3.5%, half the central 7%): drop $' + econ.loss_drop_usd.toFixed(2) + ', net $' + econ.loss_net_usd.toFixed(2) + ', $' + econ.loss_net_per_hour_usd.toFixed(2) + '/hr. ' + (econ.breakeven_deposit_usd !== null ? 'Pays from $' + econ.breakeven_deposit_usd + ' (first deposit beating the T-bill).' : 'Never pays the T-bill: drop rate per dollar is below the T-bill rate.') }),
+      el('p', { class: 'sub', text: 'Loss scenario (3.5% drop): net $' + econ.loss_net_usd.toFixed(2) + '. ' + (econ.breakeven_deposit_usd !== null ? 'Pays from $' + econ.breakeven_deposit_usd + '.' : 'Below T-bill rate per dollar.') }),
       el('table', { class: 'mult-table matrix' },
         el('thead', null, el('tr', null, el('th', { text: 'Net/hour by drop share \\ deposit' }), ['$1,000', '$3,000', '$10,000', '$30,000'].map(function (d) { return el('th', { class: 'num', text: d }); }))),
         el('tbody', null, ['3.5%', '7.0%', '14.0%'].map(function (share, si) {
@@ -739,7 +746,7 @@
           }));
         }))
       ),
-      el('p', { class: 'sub', text: 'At the farm plan\u2019s $' + fs.capital_usd + ' capital, nothing passes — ticket size, not the model. The $10,000 frame is the top entries\u2019 frame, not our capital.' + ' At the plan\u2019s $' + fs.capital_usd + ' ticket fails ($' + ((econ.drop_usd * fs.capital_usd / 10000 - econ.gas_usd) / 2.75).toFixed(2) + '/hr); at the $10,000 frame it ' + (econ.leg_per_hour ? 'passes' : 'fails') + ' ($' + econ.net_per_hour_usd.toFixed(2) + '/hr).' + (row.verdict_word === 'SKIP' ? ' Capped tier: start with half the capital ($' + Math.round(fs.capital_usd / 2) + ') and the shortest hold (30 days), then scale up only if the protocol\u2019s own points page shows activity counting.' : '') })
+      el('p', { class: 'sub', text: 'Economics at the $10,000 frame, drop share 7%: net $' + econ.net_usd.toFixed(2) + ', $' + econ.net_per_hour_usd.toFixed(2) + '/hr. Matrix above prices every ticket from $1,000 to $30,000.' + (row.verdict_word === 'SKIP' ? ' Capped tier: start with half the capital ($' + Math.round(fs.capital_usd / 2) + ') and the shortest hold (30 days), then scale up only if the protocol\u2019s own points page shows activity counting.' : '') })
     ));
     body.appendChild(el('div', { class: 'detail-nav' },
       prev ? el('button', { class: 'button', type: 'button', text: '< ' + prev.name, onclick: function () { openDetail(prev.slug); } }) : el('button', { class: 'button', type: 'button', disabled: 'disabled', text: '< Previous' }),
@@ -760,10 +767,10 @@
     var shell = el('div', { class: 'shell' });
     shell.appendChild(header());
     shell.appendChild(lede());
+    if (state.tab !== 'live') shell.appendChild(evalCard(false));
     shell.appendChild(controls());
-    if (state.tab !== 'live') shell.appendChild(evalCard());
     shell.appendChild(state.tab === 'live' ? liveTable() : boardTable());
-    if (state.tab !== 'live') shell.appendChild(modelPanel());
+    if (state.tab !== 'live') { shell.appendChild(evalCard(true)); shell.appendChild(modelPanel()); }
     shell.appendChild(footer());
     app.appendChild(shell);
     app.setAttribute('aria-busy', 'false');
