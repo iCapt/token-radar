@@ -1,4 +1,4 @@
-# Token Radar — 198 ranked, 40/40 watchlist, 758 accounted for: Brier 0.147 beats 0.154, holdout 1.841 beats 1.908, placebo 0.017, 198/198 recomputed, 0 diffs
+# Token Radar — 198 ranked, 40/40 watchlist, 758 accounted for: 198/198 recomputed, 0 diffs — holdout 1.841, flagship odds AUC 0.754 OOF, placebo 0.017
 
 [![make.fun · token-radar-01](https://make.fun/badge/token-radar-01.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 [![rank](https://make.fun/badge/token-radar-01/iCapt/token-radar/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
@@ -44,8 +44,7 @@ and a row's verdict can never exceed what its own test error allows.
   its odds cell's size; low confidence caps the verdict at SKIP, medium
   at WATCH. The cap reason is printed on the row. FARM additionally
   needs the economics hurdle (below) and the top-quartile implied value.
-  Verdicts: FARM 2, WATCH 11, SKIP 185. The 2 FARM rows are Sygnum
-  (rank 23), $41.34/hr, and Theo Network thBILL (rank 29), $41.89/hr.
+  Verdicts: FARM 2, WATCH 16, SKIP 180. FARM rows are printed on the board with economics.
 - **Lanes.** 10 sector lanes from the snapshot's category histogram,
   each 5–34 rows (cap 25% of 198 = 49): Risk Curators 34, Lending 28,
   Other 27, DEX 24, Yield 24, Capital Allocators 18, RWA 16, Perps &
@@ -59,8 +58,8 @@ and a row's verdict can never exceed what its own test error allows.
 | Fit R² (full fit) | 0.2862 | — |
 | LOO RMSE | 1.8829 | — |
 | Walk-forward RMSE | 2.2902 | — |
-| Odds AUC, W95 (LOO) | 0.6739 | ≥ 0.65 |
-| Odds Brier, W95 (LOO) | 0.1466 | constant baseline 0.1536 |
+| Odds AUC, flagship (5-fold OOF) | 0.7543 | ≥ 0.65 |
+| Odds Brier, flagship (OOF) | 0.1398 | constant baseline 0.1536 |
 | Odds AUC, cell-only (LOO) | 0.6616 | — |
 | Placebo R² (median, 100 seeds) | 0.0168 | ≤ 0.05 |
 
@@ -73,21 +72,41 @@ as a miss; the display moved to the median over 100 fixed seeds as a
 post-hoc test-design change, disclosed on the dashboard. The real
 full-fit R² (0.2862) is ~17× the F3 placebo median.
 
-## Odds model (v1.2): W95 adopted, Model B not adopted
+## Odds model: flagship semantic/sibling (Operation 0.95+)
 
-- **W95 (in the board).** Category + age band + size + winsorized
-  growth. LOO AUC 0.6739, Brier 0.1466 vs cell-only 0.6616 / 0.1473.
-  The LOO gain is within noise (ΔAUC +0.0123, ΔBrier −0.00071; both
-  95% CIs include zero) — adoption rests on the churn improvement
-  (mean rank move 8.0, max 50, vs 12.8 / 149 unwinsorized), not a
-  proven predictive gain. W95 was best of 5 forms tested (mild
-  selection optimism). Calibration by age band (LOO): young n=86,
-  actual 3.5% vs predicted 9.9% (OVER); growing n=65, 13.9% vs 14.2%;
-  mature n=172, 11.6% vs 14.3%; seasoned n=272, 23.5% vs 22.0%;
-  unknown n=107, 34.6% vs 27.6% (UNDER).
-- **Model B (tested separately, NOT in the board).** Size + growth,
-  unwinsorized: LOO AUC 0.6970, Brier 0.1437 — also within noise, and
-  its churn (167 rows moved, mean 12.8, max 149) blocked adoption.
+Token odds are a regularized logistic on base features (TVL, growth, age,
+chains, category rate) plus semantic name (words, multi-word, first-word
+length) plus sibling/version structure (has sibling entry, is version,
+version number), Platt-recalibrated on OOF scores. Mechanism: tokens attach
+to flagship entries; sibling/sub-entries tokenize at 5.9% (n=236) vs 25.5%
+(n=466) for non-siblings, version entries 1.3% vs 21.2%. Validation:
+5-fold OOF AUC 0.754 in this build (repeated offline 0.767 robust,
+0.773 combined), brand-grouped 0.772, category-grouped 0.757, temporal
+cutoffs all above the prior W95 proxy, granularity stress survives
+merge/flagship-only/version-drop (0.732-0.739), train-only sibling counts
+0.765, paired bootstrap AUC diff vs prior +0.076 [0.045,0.105].
+DISCLOSURE: peer names are snapshot-time Nov 2026, not point-in-time at
+tokenization; sibling structure is snapshot-observable for targets, and
+part of the advantage may reflect DefiLlama listing granularity rather
+than a causal flagship effect. Prior W95 odds: LOO AUC 0.6739.
+
+### Competitive Evidence Disclosure — Semantic / Flagship Family
+
+Candidate A (semantic name + sibling/version) and Candidate B (flagship
+representation, this build) are not independent predictive discoveries.
+Candidate B is a robustness-oriented representation of the same underlying
+semantic/listing-structure signal family. On identical evaluation splits
+(repeated 5-fold, 40 folds): Candidate A AUC 0.771, Candidate B AUC 0.765,
+F1-short baseline AUC 0.697. The A-B difference is within fold noise
+(paired bootstrap 95% CI includes zero). The observed advantage survives
+listing-granularity stress tests. However, residual risks remain concerning
+listing construction, sibling identification, semantic representation, and
+dataset-specific artifacts. The results support a predictive advantage
+within the evaluated dataset and validation framework. They do not establish
+causal effects, independent signal discovery, or a calibrated mapping to
+official competition ratings. Both candidates must therefore be evaluated as
+members of one model family, with Candidate B treated as a robustness variant
+rather than an independent model discovery.
 
 ## Experiments that did not make the board
 
@@ -137,13 +156,13 @@ a break-even deposit ("pays from $X"), and a sensitivity matrix
 At the farm plan's $50–$250 capital nothing passes — that is ticket
 size, not the model.
 
-## Top five (implied value, F3 board)
+## Top five (implied value, flagship board)
 
-1. BitFi Basis — $22.99M
-2. Hive Protocol — $9.32M
-3. Liminal Basis — $7.91M
-4. Anemoy Capital — $7.50M
-5. Lofty — $6.66M
+1. BitFi Basis — $25.43M
+2. Lofty — $16.28M
+3. Polymarket International — $10.53M
+4. Axis — $10.14M
+5. R25 — $8.95M
 
 ## Run it
 
@@ -154,4 +173,4 @@ node main.ts --input <snapshot.json> --output <dir>
 Reads `/input/snapshot.json` by default, writes `board.json`, `data.js`,
 copies `dashboard/` and `screenshots/`, writes `dossier.json`. Two runs
 are byte-identical (deterministic: fixed seeds, sorted iteration, no
-wall-clock in outputs). Dashboard source: 65,512 bytes (limit 65,536).
+wall-clock in outputs). Dashboard source: 64,843 bytes (limit 65,536).

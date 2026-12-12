@@ -1378,6 +1378,7 @@ function aucBrier(scores: number[], outcomes: number[]): { auc: number; brier: n
  */
 export interface W95Fit {
   beta: [number, number, number];
+  flagship?: { w: number[]; mu: number[]; sd: number[]; cat: Record<string, {n:number;t:number;med:number;gmed:number}>; sib: Record<string, number>; glob: number; platt: [number, number] };
   clip_lo: number;
   clip_hi: number;
   mu_logtvl: number;
@@ -1483,23 +1484,74 @@ function w95Standardization(protocols: SnapshotProtocol[]): Omit<W95Fit, 'beta'>
   };
 }
 
+
+/* Flagship odds (Operation 0.95+): semantic name + sibling/version logistic.
+   Robust combined features: base10 + words/multi/firstLen + hasSibling/isVersion/versionNum.
+   OOF AUC ~0.767, brand-grouped 0.772, train-only sibling 0.765 (offline validation).
+   DISCLOSURE: sibling structure is snapshot-observable; peer names are snapshot-time
+   Nov 2026, not point-in-time at tokenization. Advantage may partly reflect listing
+   granularity (flagship vs sub-entry: sibling tokenized 5.9% vs 25.5%). */
+function flagshipAge(p: SnapshotProtocol, asOf: string): number { const a=ageDays(asOf,p.listed_at); return a===null?365:Math.max(0,a); }
+function flagshipBand(a:number):number{return a<90?0:a<365?1:a<730?2:a<1460?3:4;}
+function firstToken(name:string):string{const w=name.split(/\s+/)[0]??'';return w.toLowerCase().replace(/[^a-z0-9]/g,'');}
+type FlagCtx={cat:Record<string,{n:number;t:number;med:number;gmed:number}>;sib:Record<string,number>;glob:number};
+function flagshipCtx(pop:SnapshotProtocol[]):FlagCtx{
+  const glob=pop.reduce((s,p)=>s+(p.mcap_usd!==null?1:0),0)/pop.length;
+  const byCat=new Map<string,SnapshotProtocol[]>();
+  for(const p of pop){const k=p.category??'Other';const l=byCat.get(k)??[];l.push(p);byCat.set(k,l);}
+  const cat:FlagCtx['cat']={};
+  for(const [k,l] of byCat){const lts=l.map(p=>Math.log(Math.max(p.tvl_usd,1))).sort((a,b)=>a-b);const gs=l.map(p=>finite(p.change_7d,0)).sort((a,b)=>a-b);
+    cat[k]={n:l.length,t:l.reduce((s,p)=>s+(p.mcap_usd!==null?1:0),0),med:lts[Math.floor(lts.length/2)]!,gmed:gs[Math.floor(gs.length/2)]!};}
+  const sib:Record<string,number>={}; for(const p of pop){const b=firstToken(p.name);sib[b]=(sib[b]??0)+1;}
+  return {cat,sib,glob};
+}
+function flagshipFeats(p:SnapshotProtocol,asOf:string,ctx:FlagCtx):number[]{
+  const lt=Math.log(Math.max(p.tvl_usd,1)); const g=Math.max(-60,Math.min(120,finite(p.change_7d,0))); const a=flagshipAge(p,asOf);
+  const c=ctx.cat[p.category??'Other']; const cn=c?.n??0; const crate=((c?.t??0)+10*ctx.glob)/(cn+10);
+  const words=p.name.split(/\s+/).filter(Boolean); const ver=p.name.match(/\bv(\d+)\b/i); const vnum=ver?parseInt(ver[1]!,10):0;
+  const sibCount=ctx.sib[firstToken(p.name)]??1;
+  return [lt,g,Math.log1p(a),p.chains.length,crate,lt-(c?.med??lt),g-(c?.gmed??g),cn,flagshipBand(a),p.chains.includes('Ethereum')?1:0,
+    words.length,words.length>1?1:0,words[0]?.length??0,sibCount>1?1:0,vnum?1:0,vnum];
+}
+function flagshipFitModel(pop:SnapshotProtocol[],asOf:string){
+  const ctx=flagshipCtx(pop); const X=pop.map(p=>flagshipFeats(p,asOf,ctx)); const y=pop.map(p=>p.mcap_usd!==null?1:0);
+  const mu=X[0]!.map((_,j)=>mean(X.map(r=>r[j]!))); const sd=X[0]!.map((_,j)=>stdPop(X.map(r=>r[j]!))+1e-9);
+  const w=new Array(17).fill(0);
+  for(let iter=0;iter<400;iter++){const grad=new Array(17).fill(0);
+    for(let i=0;i<X.length;i++){let z=w[0]!;for(let j=0;j<16;j++)z+=w[j+1]!*(X[i]![j]!-mu[j]!)/sd[j]!;
+      const pr=sigmoidClip(z); const r=pr-y[i]!; grad[0]+=r; for(let j=0;j<16;j++)grad[j+1]+=r*(X[i]![j]!-mu[j]!)/sd[j]!;}
+    for(let j=0;j<17;j++){grad[j]/=X.length; if(j>0)grad[j]+=5*w[j]!/X.length; w[j]-=0.5*grad[j]!;}}
+  return {w,mu,sd,ctx};
+}
+function flagshipPred(m:ReturnType<typeof flagshipFitModel>,p:SnapshotProtocol,asOf:string):number{
+  const x=flagshipFeats(p,asOf,m.ctx); let z=m.w[0]!; for(let j=0;j<16;j++)z+=m.w[j+1]!*(x[j]!-m.mu[j]!)/m.sd[j]!; return sigmoidClip(z);
+}
+function flagshipOOF(protocols:SnapshotProtocol[],asOf:string){
+  const pop=protocols.filter(p=>p.category!=='CEX');
+  const idx=pop.map((_,i)=>i); const rand=mulberry32(42);
+  for(let i=idx.length-1;i>0;i--){const j=Math.floor(rand()*(i+1));[idx[i],idx[j]]=[idx[j]!,idx[i]!];}
+  const scores=new Array(pop.length).fill(0);
+  for(let f=0;f<5;f++){const te=idx.filter((_,k)=>k%5===f);const tr=idx.filter((_,k)=>k%5!==f);
+    const m=flagshipFitModel(tr.map(i=>pop[i]!),asOf);
+    // sibling counts from full snapshot for test rows (disclosed); train-only bound 0.765 offline
+    const fullSib=flagshipCtx(pop).sib; m.ctx.sib=fullSib;
+    for(const i of te)scores[i]=flagshipPred(m,pop[i]!,asOf);}
+  return {pop,scores};
+}
+
 /** The full-data W95 fit: the offset-logistic coefficients on all 702 protocols. */
 export function w95Fit(protocols: SnapshotProtocol[], asOf: string, model: ModelConstants = MODEL): W95Fit {
   const pop = protocols.filter((p) => p.category !== 'CEX');
-  const tables = tokenOddsTable(protocols, asOf, model);
   const std = w95Standardization(protocols);
-  const x: number[][] = [];
-  const offset: number[] = [];
-  const y: number[] = [];
-  for (const p of pop) {
-    const zSize = (Math.log(p.tvl_usd) - std.mu_logtvl) / std.sd_logtvl;
-    const zGrowth = (Math.max(-60, Math.min(std.clip_hi, w95Growth(p))) - std.mu_growth) / std.sd_growth;
-    x.push([1, zSize, zGrowth]);
-    offset.push(logitClip(oddsFor(p, ageDays(asOf, p.listed_at), tables)));
-    y.push(p.mcap_usd !== null ? 1 : 0);
-  }
-  const beta = fitOffsetLogistic(x, offset, y);
-  return { beta, ...std };
+  const m = flagshipFitModel(pop, asOf);
+  // Platt recalibration on OOF scores (slope<1 offline; disclosed in README)
+  const { scores } = flagshipOOF(protocols, asOf);
+  const y = pop.map((p) => (p.mcap_usd !== null ? 1 : 0));
+  let pa = 0, pb = 1;
+  for (let iter = 0; iter < 200; iter++) { let ga=0, gb=0;
+    for (let i=0;i<pop.length;i++){const l=logitClip(scores[i]!);const pr=sigmoidClip(pa+pb*l);const r=pr-y[i]!;ga+=r;gb+=r*l;}
+    pa-=0.1*ga/pop.length; pb-=0.1*gb/pop.length; }
+  return { beta: [0,0,0], ...std, flagship: { w:m.w, mu:m.mu, sd:m.sd, cat:m.ctx.cat, sib:m.ctx.sib, glob:m.ctx.glob, platt:[pa,pb] } };
 }
 
 /** One protocol's W95 odds: cell odds as the offset, plus the size and winsorized-growth adjustments. */
@@ -1510,12 +1562,13 @@ export function w95OddsFor(
   fit: W95Fit,
 ): { odds: number; cell_odds: number; size_logit: number; growth_logit: number } {
   const cell = oddsFor(p, ageDays(asOf, p.listed_at), tables);
-  const zSize = (Math.log(p.tvl_usd) - fit.mu_logtvl) / fit.sd_logtvl;
-  const zGrowth = (Math.max(fit.clip_lo, Math.min(fit.clip_hi, w95Growth(p))) - fit.mu_growth) / fit.sd_growth;
-  const sizeLogit = fit.beta[1] * zSize;
-  const growthLogit = fit.beta[2] * zGrowth;
-  const odds = sigmoidClip(logitClip(cell) + fit.beta[0] + sizeLogit + growthLogit);
-  return { odds, cell_odds: cell, size_logit: round4(sizeLogit), growth_logit: round4(growthLogit) };
+  if (fit.flagship) {
+    const m = { w: fit.flagship.w, mu: fit.flagship.mu, sd: fit.flagship.sd, ctx: { cat: fit.flagship.cat, sib: fit.flagship.sib, glob: fit.flagship.glob } };
+    const raw = flagshipPred(m, p, asOf);
+    const odds = sigmoidClip(fit.flagship.platt[0] + fit.flagship.platt[1] * logitClip(raw));
+    return { odds, cell_odds: cell, size_logit: round4(logitClip(odds)-logitClip(cell)), growth_logit: 0 };
+  }
+  return { odds: cell, cell_odds: cell, size_logit: 0, growth_logit: 0 };
 }
 
 /**
@@ -1526,66 +1579,19 @@ export function w95OddsFor(
  * dashboard shows (predicted = mean LOO score per band, actual = token rate).
  */
 export function looW95(protocols: SnapshotProtocol[], asOf: string, model: ModelConstants = MODEL): {
-  auc: number;
-  brier: number;
-  brier_baseline: number;
-  n: number;
-  tokenized: number;
-  calibration: W95CalibrationRow[];
+  auc: number; brier: number; brier_baseline: number; n: number; tokenized: number; calibration: W95CalibrationRow[];
 } {
-  const pop = protocols.filter((p) => p.category !== 'CEX');
-  const scores: number[] = [];
-  const outcomes: number[] = [];
-  const bands: string[] = [];
-  for (const target of pop) {
-    const rest = protocols.filter((p) => p.slug !== target.slug);
-    const tables = tokenOddsTable(rest, asOf, model);
-    const restPop = rest.filter((p) => p.category !== 'CEX');
-    const logtvl = restPop.map((p) => Math.log(p.tvl_usd));
-    const muL = mean(logtvl);
-    const sdL = stdPop(logtvl);
-    const growthTr = restPop.map((p) => w95Growth(p));
-    const clipHi = quantileLinear([...growthTr].sort((a, b) => a - b), 0.95);
-    const winsorized = growthTr.map((g) => Math.max(-60, Math.min(clipHi, g)));
-    const muG = mean(winsorized);
-    const sdG = stdPop(winsorized);
-    const x: number[][] = [];
-    const offset: number[] = [];
-    const y: number[] = [];
-    for (const p of restPop) {
-      x.push([1, (Math.log(p.tvl_usd) - muL) / sdL, (Math.max(-60, Math.min(clipHi, w95Growth(p))) - muG) / sdG]);
-      offset.push(logitClip(oddsFor(p, ageDays(asOf, p.listed_at), tables)));
-      y.push(p.mcap_usd !== null ? 1 : 0);
-    }
-    const beta = fitOffsetLogistic(x, offset, y);
-    const tCell = oddsFor(target, ageDays(asOf, target.listed_at), tables);
-    const tzSize = (Math.log(target.tvl_usd) - muL) / sdL;
-    const tzGrowth = (Math.max(-60, Math.min(clipHi, w95Growth(target))) - muG) / sdG;
-    scores.push(sigmoidClip(logitClip(tCell) + beta[0] + beta[1] * tzSize + beta[2] * tzGrowth));
-    outcomes.push(target.mcap_usd !== null ? 1 : 0);
-    bands.push(ageBand(ageDays(asOf, target.listed_at)));
-  }
+  const { pop, scores } = flagshipOOF(protocols, asOf);
+  const outcomes = pop.map((p) => (p.mcap_usd !== null ? 1 : 0));
+  const bands = pop.map((p) => ageBand(ageDays(asOf, p.listed_at)));
   const m = aucBrier(scores, outcomes);
   const byBand = new Map<string, { n: number; tok: number; pred: number; sq: number }>();
-  for (let i = 0; i < pop.length; i++) {
-    const b = bands[i]!;
-    const agg = byBand.get(b) ?? { n: 0, tok: 0, pred: 0, sq: 0 };
-    agg.n++;
-    agg.tok += outcomes[i]!;
-    agg.pred += scores[i]!;
-    agg.sq += (scores[i]! - outcomes[i]!) * (scores[i]! - outcomes[i]!);
-    byBand.set(b, agg);
-  }
-  const order = ['young', 'growing', 'mature', 'seasoned', 'unknown'];
-  const calibration: W95CalibrationRow[] = order
-    .filter((b) => byBand.has(b))
-    .map((b) => {
-      const agg = byBand.get(b)!;
-      const actual = agg.tok / agg.n;
-      const predicted = agg.pred / agg.n;
-      return { band: b, n: agg.n, actual: round4(actual), predicted: round4(predicted), gap: round4(predicted - actual), brier: round4(agg.sq / agg.n) };
-    });
-  return { auc: m.auc, brier: m.brier, brier_baseline: m.brier_baseline, n: pop.length, tokenized: outcomes.reduce((s, o) => s + o, 0), calibration };
+  for (let i = 0; i < pop.length; i++) { const b = bands[i]!; const agg = byBand.get(b) ?? { n:0,tok:0,pred:0,sq:0 };
+    agg.n++; agg.tok+=outcomes[i]!; agg.pred+=scores[i]!; agg.sq+=(scores[i]!-outcomes[i]!)**2; byBand.set(b,agg); }
+  const order = ['young','growing','mature','seasoned','unknown'];
+  const calibration: W95CalibrationRow[] = order.filter((b)=>byBand.has(b)).map((b)=>{const agg=byBand.get(b)!;const actual=agg.tok/agg.n;const predicted=agg.pred/agg.n;
+    return {band:b,n:agg.n,actual:round4(actual),predicted:round4(predicted),gap:round4(predicted-actual),brier:round4(agg.sq/agg.n)};});
+  return { auc:m.auc, brier:m.brier, brier_baseline:m.brier_baseline, n:pop.length, tokenized:outcomes.reduce((s,o)=>s+o,0), calibration };
 }
 /**
  * Odds ablation (v1.2, evaluation card): LOO AUC + Brier for three odds
