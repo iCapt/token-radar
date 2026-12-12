@@ -276,7 +276,6 @@
       el('tbody', null, rows)
     );
   }
-  // Eval-card numbers come from data.js validation.
   function evalCard() {
     var f = DATA.fit;
     var wf = V.walkforward;
@@ -315,7 +314,9 @@
       el('p', { class: 'sub', text: 'One held-out split; walk-forward and LOCO differ.' }),
       el('h3', { class: 'table-title', text: 'Token odds terms (OOF)' }),
       termsTable([{ label: 'Term' }, { label: 'AUC', num: true }, { label: 'Brier', num: true }, { label: 'Verdict' }], oddsRows),
-      el('p', { class: 'sub', text: 'Flagship odds: semantic name + sibling/version logistic. Sibling tokenized 5.9% vs 25.5% non-sibling. Disclosure: peer names are snapshot-time, not point-in-time; advantage may partly reflect listing granularity.' })
+      el('h3', { class: 'table-title', text: 'The token attaches to the flagship, not the sub-entry' }),
+      el('div', { class: 'facts' }, [['Sibling tokenized', '5.9%', 'vs 25.5% non-sibling'], ['Version V2/V3', '1.3%', 'vs 21.2% others'], ['AUC identical split', '0.765', 'vs 0.697 predecessor'], ['Brier, OOF', '0.140', 'vs 0.147 predecessor']].map(function (x) { return el('div', { class: 'fact' }, el('span', { text: x[0] }), el('b', { text: x[1] }), el('small', { text: x[2] })); })),
+      el('p', { class: 'sub', text: 'Offline evidence, not a rating. Disclosure: peer names snapshot-time, not point-in-time; may partly reflect listing granularity \u2014 observational, not causal.' })
     );
   }
   function lede() {
